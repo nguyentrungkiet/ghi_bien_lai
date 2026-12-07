@@ -166,7 +166,12 @@ def tinh_so_thang_dong(so_tien, lop=None):
     """Tính số tháng đóng dựa vào số tiền và lớp"""
     hoc_phi = lay_hoc_phi_theo_lop(lop)
     so_thang = so_tien / hoc_phi
-    return math.ceil(so_thang)
+    return max(1, math.ceil(so_thang))
+
+def tinh_cac_thang_dong(thang_da_dong, so_thang):
+    """Tính danh sách tháng đóng và tháng kết thúc, tự động quay vòng 12 -> 1."""
+    thang_list = [((thang_da_dong + i) % 12) + 1 for i in range(so_thang)]
+    return thang_list, thang_list[0], thang_list[-1]
 
 def parse_so_tien(text):
     """Parse số tiền từ text"""
@@ -430,19 +435,9 @@ async def xu_ly_tin_nhan(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # Tìm thấy 1 học sinh - hiển thị thông tin và hỏi xác nhận
             hs = results[0]
             so_thang = tinh_so_thang_dong(so_tien, hs['lop'])
-            thang_bat_dau = hs['thang_da_dong'] + 1
-            thang_ket_thuc = min(hs['thang_da_dong'] + so_thang, 12)
+            thang_list, thang_bat_dau, thang_ket_thuc = tinh_cac_thang_dong(hs['thang_da_dong'], so_thang)
             
-            if thang_bat_dau > 12:
-                await update.message.reply_text(
-                    f"⚠️ Học sinh <b>{hs['hoten']}</b> lớp <b>{hs['lop']}</b> đã đóng đủ học phí cả năm (tháng 12)!\n"
-                    "Không thể xuất biên lai thêm.",
-                    parse_mode='HTML'
-                )
-                return
-            
-            # Tính lại số tháng thực tế nếu vượt quá tháng 12
-            so_thang_thuc = thang_ket_thuc - hs['thang_da_dong']
+            so_thang_thuc = len(thang_list)
             hoc_phi_lop = lay_hoc_phi_theo_lop(hs['lop'])
             hocphi_thuc = so_thang_thuc * hoc_phi_lop
             
@@ -455,15 +450,16 @@ async def xu_ly_tin_nhan(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 'thang_da_dong': hs['thang_da_dong'],
                 'thang_bat_dau': thang_bat_dau,
                 'thang_ket_thuc': thang_ket_thuc,
+                'thang_list': thang_list,
                 'so_thang': so_thang_thuc,
                 'hocphi': hocphi_thuc
             }
             
             # Tạo thông báo xác nhận
             if so_thang_thuc == 1:
-                thang_text = f"tháng **{thang_bat_dau}**"
+                thang_text = f"tháng <b>{thang_list[0]}</b>"
             else:
-                thang_text = f"tháng **{thang_bat_dau}** đến tháng **{thang_ket_thuc}**"
+                thang_text = f"tháng <b>{', '.join(map(str, thang_list))}</b>"
             
             confirm_text = (
                 f"✅ <b>Tìm thấy học sinh:</b>\n\n"
@@ -563,17 +559,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         so_tien = hs_data['so_tien']
         
         so_thang = tinh_so_thang_dong(so_tien, hs_data['lop'])
-        thang_bat_dau = hs_data['thang_da_dong'] + 1
-        thang_ket_thuc = min(hs_data['thang_da_dong'] + so_thang, 12)
+        thang_list, thang_bat_dau, thang_ket_thuc = tinh_cac_thang_dong(hs_data['thang_da_dong'], so_thang)
         
-        if thang_bat_dau > 12:
-            await query.edit_message_text(
-                f"⚠️ Học sinh <b>{hs_data['hoten']}</b> đã đóng đủ học phí cả năm!",
-                parse_mode='HTML'
-            )
-            return
-        
-        so_thang_thuc = thang_ket_thuc - hs_data['thang_da_dong']
+        so_thang_thuc = len(thang_list)
         hoc_phi_lop = lay_hoc_phi_theo_lop(hs_data['lop'])
         hocphi_thuc = so_thang_thuc * hoc_phi_lop
         
@@ -586,6 +574,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             'thang_da_dong': hs_data['thang_da_dong'],
             'thang_bat_dau': thang_bat_dau,
             'thang_ket_thuc': thang_ket_thuc,
+            'thang_list': thang_list,
             'so_thang': so_thang_thuc,
             'hocphi': hocphi_thuc
         }
@@ -596,9 +585,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             del pending_receipts[k]
         
         if so_thang_thuc == 1:
-            thang_text = f"tháng <b>{thang_bat_dau}</b>"
+            thang_text = f"tháng <b>{thang_list[0]}</b>"
         else:
-            thang_text = f"tháng <b>{thang_bat_dau}</b> đến tháng <b>{thang_ket_thuc}</b>"
+            thang_text = f"tháng <b>{', '.join(map(str, thang_list))}</b>"
         
         confirm_text = (
             f"✅ <b>Đã chọn học sinh:</b>\n\n"
@@ -633,9 +622,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         # Tạo danh sách tháng
         current_year = datetime.now().year
-        thang_list = []
-        for t in range(receipt_data['thang_bat_dau'], receipt_data['thang_ket_thuc'] + 1):
-            thang_list.append((f"{t:02d}", str(current_year)))
+        thang_nums = receipt_data.get('thang_list') or list(range(receipt_data['thang_bat_dau'], receipt_data['thang_ket_thuc'] + 1))
+        thang_list = [(f"{t:02d}", str(current_year)) for t in thang_nums]
         
         # Tạo file ảnh
         ngay = datetime.now().strftime("%d/%m/%Y")
@@ -676,10 +664,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # Gửi vào group
             if GROUP_CHAT_ID:
                 try:
-                    if receipt_data['so_thang'] == 1:
-                        thang_info = f"tháng {receipt_data['thang_bat_dau']}"
+                    if len(thang_nums) == 1:
+                        thang_info = f"tháng {thang_nums[0]}"
                     else:
-                        thang_info = f"tháng {receipt_data['thang_bat_dau']} - {receipt_data['thang_ket_thuc']}"
+                        thang_info = f"tháng {', '.join(map(str, thang_nums))}"
                     
                     message = f"📋 **BIÊN LAI MỚI**\n\n👤 Họ tên: **{receipt_data['hoten']}**\n🏫 Lớp: **{receipt_data['lop']}**\n📅 Học phí {thang_info}\n💰 Số tiền: **{receipt_data['hocphi']:,.0f} VNĐ**\n🗓 Ngày đóng: {ngay}"
                     
